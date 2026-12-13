@@ -106,3 +106,29 @@ jobs:
             }
           })().catch(e=>{console.error(e);process.exitCode=1;});
           JS
+      - name: Check public prices and weather in WebKit
+        run: |
+          node <<'JS'
+          const {webkit}=require('playwright');
+          const html=require('fs').readFileSync('index.html','utf8');
+          const url='https://jarinumminen-simakka.github.io/sahkohinnat/';
+          (async()=>{
+            const browser=await webkit.launch();
+            try{
+              const page=await browser.newPage({viewport:{width:768,height:1024},timezoneId:'Europe/Helsinki'});
+              await page.route(url,route=>route.fulfill({contentType:'text/html',body:html}));
+              page.on('pageerror',err=>console.log(err.message));
+              page.on('requestfailed',req=>console.log(new URL(req.url()).host,req.failure()));
+              page.on('response',res=>console.log(new URL(res.url()).host,res.status()));
+              await page.goto(url);
+              try{
+                await page.waitForFunction(()=>document.querySelector('.now .price')?.textContent.includes(',')&&document.querySelectorAll('tbody tr').length===6,null,{timeout:35000});
+              }finally{
+                console.log((await page.locator('main').innerText()).slice(0,600));
+              }
+              await page.fill('#q','Tampere');
+              await page.tap('#suggest button:first-child',{timeout:15000});
+              await page.waitForSelector('#place:has-text("Tampere")');
+            }finally{await browser.close();}
+          })().catch(e=>{console.error(e);process.exitCode=1;});
+          JS
