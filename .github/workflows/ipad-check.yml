@@ -115,7 +115,7 @@ jobs:
           (async()=>{
             const browser=await webkit.launch();
             try{
-              const page=await browser.newPage({viewport:{width:768,height:1024},timezoneId:'Europe/Helsinki'});
+              const page=await browser.newPage({viewport:{width:768,height:1024},hasTouch:true,timezoneId:'Europe/Helsinki'});
               await page.route(url,route=>route.fulfill({contentType:'text/html',body:html}));
               page.on('pageerror',err=>console.log(err.message));
               page.on('requestfailed',req=>console.log(new URL(req.url()).host,req.failure()));
@@ -129,6 +129,13 @@ jobs:
               await page.fill('#q','Tampere');
               await page.tap('#suggest button:first-child',{timeout:15000});
               await page.waitForSelector('#place:has-text("Tampere")');
+              await page.waitForSelector('tbody tr');
+              console.log('Tampere weather loaded');
+              await page.evaluate(()=>localStorage.removeItem('prices_v4'));
+              await page.route('https://sahkotin.fi/**',route=>route.abort());
+              await page.reload();
+              await page.waitForFunction(()=>document.querySelector('.now .price')?.textContent.includes(','),null,{timeout:16000});
+              console.log('V2 fallback',await page.locator('.now .price').textContent());
             }finally{await browser.close();}
           })().catch(e=>{console.error(e);process.exitCode=1;});
           JS
