@@ -1,0 +1,108 @@
+name: iPad price display checks
+on:
+  push:
+    branches: [test/ipad-sahkohinnat-20261213]
+permissions:
+  contents: read
+jobs:
+  tablet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: npm install --no-save playwright@1.56.1 acorn@8
+      - run: npx playwright install --with-deps webkit chromium
+      - name: Check legacy syntax, layout and interaction
+        run: |
+          node <<'JS'
+          const {webkit, chromium} = require('playwright');
+          const html = require('fs').readFileSync('index.html', 'utf8');
+          const assert = require('node:assert/strict');
+          require('acorn').parse(html.split('<script>')[1].split('</script>')[0], {ecmaVersion:5});
+          const now = Date.parse('2026-12-13T10:14:55Z');
+          const first = Date.parse('2026-11-30T22:00:00Z');
+          const prices = Array.from({length: 1320}, (_,i) => ({
+            date: new Date(first+i*900000).toISOString(),
+            value: i===1200 ? 123.456 : i%14
+          }));
+          const forecast = {
+            time: Array.from({length: 28},(_,i)=>Math.floor(now/3600000)*3600+i*3600),
+            temperature_2m:Array(28).fill(-3),precipitation:Array(28).fill(0),
+            wind_speed_10m:Array(28).fill(4),weather_code:Array(28).fill(71)
+          };
+          async function check(engine, width, height){
+            const browser = await engine.launch();
+            try{
+              const page = await browser.newPage({viewport:{width,height},hasTouch:true,timezoneId:'Europe/Helsinki'});
+              const errors = [];
+              page.on('pageerror', e=>errors.push(e.message));
+              await page.clock.setFixedTime(new Date(now));
+              await page.addInitScript(()=>{
+                Object.defineProperty(window,'localStorage',{get(){throw Error('disabled')}});
+                window.fetch=undefined;
+                NodeList.prototype.forEach=undefined;
+              });
+              await page.route('**/*',route=>{
+                const url = route.request().url();
+                if(url.endsWith('/sahkohinnat/')) return route.fulfill({contentType:'text/html',body:html});
+                const headers={'access-control-allow-origin':'*'};
+                if(url.includes('sahkotin.fi')) return route.fulfill({headers,json:{prices}});
+                if(url.includes('geocoding-api')) return route.fulfill({headers,json:{results:[{name:'Tampere',latitude:61.5,longitude:23.7}]}});
+                if(url.includes('api.open-meteo')) return route.fulfill({headers,json:{hourly:forecast,utc_offset_seconds:7200,timezone:'Europe/Helsinki'}});
+                return route.abort();
+              });
+              await page.goto('https://example.github.io/sahkohinnat/');
+              await page.waitForSelector('tbody tr');
+              await page.waitForSelector('.now .diff');
+              assert.equal(await page.locator('.row').count(),4);
+              assert.equal(await page.locator('tbody tr').count(),6);
+              assert.match(await page.locator('.now .price').textContent(),/123,456/);
+              assert(await page.isVisible('#festive'));
+              async function fit(){
+                const issues=await page.evaluate(()=>{
+                  const problems=[];
+                  if(document.documentElement.scrollWidth>innerWidth)problems.push('overflow');
+                  for(const row of document.querySelectorAll('.row')){
+                    if(row.scrollWidth>row.clientWidth+1)problems.push(row.innerText);
+                    const rects=Array.from(row.children,c=>c.getBoundingClientRect());
+                    for(let i=0;i<rects.length;i++)for(let j=i+1;j<rects.length;j++){
+                      const a=rects[i],b=rects[j];
+                      if(Math.min(a.right,b.right)-Math.max(a.left,b.left)>1 &&
+                         Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>1)problems.push('overlap '+row.innerText);
+                    }
+                  }
+                  return problems;
+                });
+                assert.deepEqual(issues,[]);
+              }
+              await fit();
+              await page.selectOption('#weatherHours','24');
+              assert.equal(await page.locator('tbody tr').count(),24);
+              await page.fill('#q','Tampere');
+              await page.tap('#suggest button');
+              await page.waitForSelector('#place:has-text("Tampere")');
+              await page.tap('[data-mode=hours]');
+              assert.equal(await page.locator('.row').count(),12);
+              for(const n of [1,2,3]){
+                await page.tap('[data-span="'+n+'"]');
+                assert.equal(await page.locator('.highlight').count(),n);
+              }
+              await fit();
+              await page.tap('[data-mode=relative]');
+              assert.equal(await page.locator('.advice').count(),12);
+              await fit();
+              await page.clock.setFixedTime(new Date(now+6000));
+              await page.tap('[data-mode=quarters]');
+              assert.match(await page.locator('.now .time').textContent(),/12:15/);
+              assert.deepEqual(errors,[]);
+              console.log(engine.name(),width,height,'OK');
+            }finally{await browser.close();}
+          }
+          (async()=>{
+            for(const engine of [webkit,chromium]){
+              for(const size of [[768,1024],[1024,768]])await check(engine,...size);
+            }
+          })().catch(e=>{console.error(e);process.exitCode=1;});
+          JS
