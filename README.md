@@ -1,13 +1,11 @@
-# sahkohinnat
+# Pörssisähkö ja sää
 
-## Hintalähteen varmenneongelma
+[Sivusto](https://jarinumminen-simakka.github.io/sahkohinnat/) toimii suoraan tiedostosta `index.html`. Vanhoja iPadeja varten sivu käyttää ES5-syntaksia ja XMLHttpRequest-pyyntöjä. Kellonajat ja kuukauden rajat määräytyvät laitteen aikavyöhykkeen mukaan. Jouluilme näkyy 1.12.–6.1.
 
-Selain ei voi kiertää ulkopuolisen API-palvelun vanhentunutta TLS-varmennetta. Jos `https://sahkotin.fi/prices` ei läpäise selaimen varmennevalidointia, `fetch` epäonnistuu ennen kuin sovelluskoodi pääsee käsittelemään vastausta.
+## Hintojen päivitys
 
-Pysyvä korjaus kannattaa tehdä näin:
+GitHub Pagesissa sivu hakee arvonlisäverolliset varttihinnat [Sähköttimestä](https://sahkotin.fi/api). Muulla verkkopalvelimella se kokeilee ensin saman palvelimen polkua `/api/prices`, jonka tulee tukea Sähköttimen parametreja ja vastausmuotoa.
 
-1. **Ensisijaisesti** aja omassa palvelussa samaan originin alle endpoint `/api/prices`, jolla on oman palvelusi voimassa oleva TLS-varmenne. Endpointin kannattaa palauttaa sama JSON-muoto kuin `sahkotin.fi/prices`, jolloin nykyinen selainkoodi käyttää sitä automaattisesti.
-2. **Toissijaisesti** selain yrittää edelleen `sahkotin.fi`-lähdettä.
-3. **Varalähteenä lyhyille hintaikkunoille** selain yrittää `porssisahko.net`-rajapintaa ja muuntaa tuntihinnat varttiriveiksi, jotta perusnäkymät eivät jää kokonaan tyhjiksi.
+Jos haku epäonnistuu tai hintoja puuttuu, sivu kokeilee [Pörssisähkövahdin rajapintaa](https://porssisahkovahti.fi/api). Sivu voi täydentää selaimeen tallennettuja hintoja varalähteen varttihinnoilla. Puuttuva hinta näkyy viivana. Tuntikeskiarvo ja halvin jakso edellyttävät kaikkia jakson vartteja.
 
-Kuukauden keskiarvo vaatii pitkän aikavälin dataa, joten se kannattaa palvella oman `/api/prices`-proxyn kautta. Lyhyen ikkunan varalähdettä ei käytetä kuukauden keskiarvon laskentaan.
+Kuukauden keskihinta on kuluvan kuukauden julkaistujen, haettujen varttihintojen painottamaton keskiarvo. Laskenta edellyttää katkeamatonta sarjaa kuukauden alusta vähintään nykyiseen varttiin asti. Mukaan lasketaan myös jo tiedossa olevat tulevat vartit saman kuukauden sisällä.

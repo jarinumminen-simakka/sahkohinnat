@@ -72,16 +72,18 @@ footer{padding:12px 0;color:#9eb9b2;text-align:center;font-size:13px}
 a{color:inherit}
 select{-webkit-appearance:none;appearance:none;padding-right:24px;background:#102b29 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath fill='none' stroke='%23daeae3' stroke-width='2' d='M1 1l5 5 5-5'/%3E%3C/svg%3E") no-repeat right 8px center}
 @media(min-width:721px){
- .row .time{width:28%}.row .price{width:36%}
- .relative .time{width:22%}.relative .price{width:32%;text-align:right}.relative .advice{width:46%}
+ .row .time{width:26%}.row .price{width:auto;min-width:42%}
+
+ .relative .time{width:22%}.relative .price{min-width:0;width:32%;text-align:right}.relative .advice{width:46%}
 }
 @media(min-width:721px) and (min-height:850px){
- .row{min-height:73px;font-size:40px}.row.now{min-height:120px}.price{font-size:46px}.now .price{font-size:72px}td{height:39px}
+ .row{min-height:73px;font-size:40px}.row.now{min-height:120px}.price{font-size:46px}.now .price{font-size:68px}td{height:39px}
 }
 @media(max-width:850px){
  main{padding:0 16px}.christmas #festive{width:170px}nav button{min-width:95px}
  .summary{font-size:14px}#trends span{margin-left:10px}
  .diff{min-width:105px;font-size:15px}
+ .now .price{font-size:56px}.row .unit{font-size:15px}
 }
 @media(max-width:720px){
  header{height:auto;display:block;padding:12px 0 8px}
@@ -110,6 +112,11 @@ select{-webkit-appearance:none;appearance:none;padding-right:24px;background:#10
  .advice{font-size:14px;max-width:37%}
  #trends{font-size:12px}#trends span{margin:0 3px}
  #countdown{font-size:12px}.summary{font-size:13px}
+}
+@media(max-width:370px){
+ .now .price{font-size:26px}.now .time{font-size:22px}
+ .row .unit{font-size:12px}.christmas #festive{width:108px}
+ #date{font-size:14px}
 }
 </style>
 </head>
@@ -164,14 +171,14 @@ select{-webkit-appearance:none;appearance:none;padding-right:24px;background:#10
  <div id="err" role="status"></div>
  <div id="weather">Haetaan säätä…</div>
 </section>
-<footer>Hinnat sisältävät ALV:n · <a href="https://sahkotin.fi/">Sähkötin</a> / <a href="https://porssisahko.net/">Pörssisähkö.net</a> · Sää <a href="https://open-meteo.com/">Open-Meteo</a></footer>
+<footer>Hinnat sisältävät ALV:n · <a href="https://sahkotin.fi/">Sähkötin</a> / <a href="https://porssisahkovahti.fi/">Pörssisähkövahti</a> · Sää <a href="https://open-meteo.com/">Open-Meteo</a></footer>
 </main>
 <script>
 /* ES5 + XMLHttpRequest, myös vanhoille Safari-versioille. */
 (function(){
 "use strict";
 var Q=900000,H=4*Q, mode="quarters",span=1, timer=null, lastQ=-1;
-var priceKey="prices_v3", data=read(priceKey,null), busy=false, retry=0, failed=false;
+var priceKey="prices_v4", data=read(priceKey,null), busy=false, retry=0, failed=false;
 var place=read("place_v3",null), weather=read("weather_v3",null), hours=Number(get("weather_hours"));
 var weatherSeq=0, searchSeq=0, typing=null, weatherBusy=false, weatherRetry=0;
 function id(s){return document.getElementById(s);}
@@ -218,17 +225,15 @@ function isoTime(v){
 }
 /* Käytä aikaleimaa avaimena. Tyhjä arvo ei ole nollahinta. */
 function normalize(payload,alternate,start,end){
-  var rows=payload&&payload.prices, map={},i,p,t,stop,v;
+  var rows=payload&&(alternate?payload.hinnat:payload.prices), map={},i,p,t,v;
   if(!Array.isArray(rows))return map;
   for(i=0;i<rows.length;i++){
     p=rows[i];if(!p)continue;
-    t=isoTime(alternate?p.startDate:p.date);
-    v=alternate?p.price:p.value;
+    t=isoTime(alternate?p.alkaa:p.date);
+    v=alternate?p.hinta:p.value;
     if(typeof v==="string"&&v.trim())v=Number(v);
     if(!num(t)||t%Q||!num(v))continue;
-    stop=alternate?isoTime(p.endDate):t+Q;
-    if(!num(stop)||stop<=t||stop-t>H)continue;
-    for(;t<stop;t+=Q){if(t>=start&&t<end)map[t]=v;}
+    if(t>=start&&t<end)map[t]=v;
   }
   return map;
 }
@@ -243,7 +248,7 @@ function mean(map,start,end){
 }
 function at(ts){return data&&data.map&&num(data.map[ts])?data.map[ts]:NaN;}
 function monthAverage(ts){
-  if(!data||!data.map||data.shortSource)return NaN;
+  if(!data||!data.map||data.month!==monthStart(ts))return NaN;
   var start=monthStart(ts),end=floor(ts,Q)+Q,limit=monthStart(ts,1);
   // Älä täytä kuukauden puuttuvia vartteja nollilla tai seuraavan kuun hinnoilla.
   var last=Math.min(limit,end+36*H);
@@ -260,37 +265,61 @@ function refreshPrices(ts){
   var params="?quarter&fix&vat&start="+new Date(start).toISOString()+"&end="+new Date(end).toISOString();
   var urls=["https://sahkotin.fi/prices"+params];
   if(location.protocol!=="file:"&&!/\.github\.io$/i.test(location.hostname))urls.unshift("/api/prices"+params);
-  urls.push("https://api.porssisahko.net/v1/latest-prices.json");
-  var best=null, bestLength=-1, index=0, shortSource=false, complete=false;
+  var fallback="https://porssisahkovahti.fi/api/v1/hinnat.json?paiva=";
+  var midnight=new Date(ts);
+  midnight.setHours(24,0,0,0);
+  var requiredEnd=floor(ts,H)+12*H;
+  if(daily(ts)<midnight.getTime())requiredEnd=Math.min(requiredEnd,midnight.getTime());
+  // Saman kuukauden tallennetut vartit täydentävät lyhyttä varalähdettä.
+  var prices={},index=0,shortSource=false,complete=false,t;
+  if(data&&data.map&&data.month===start){
+    for(t=start;t<end;t+=Q){
+      if(num(data.map[t]))prices[t]=data.map[t];
+    }
+  }
+  var receivedCurrent=false;
   function finish(){
     busy=false;
     var now=Date.now();
-    failed=!best;
-    if(best){
+    failed=!receivedCurrent;
+    if(receivedCurrent){
       var until=daily(ts);
       if(!complete)until=Math.min(until,ts+15*60000);
-      if(shortSource)until=Math.min(until,ts+H);
-      data={map:best,month:start,until:until,shortSource:shortSource};
+      if(shortSource)until=Math.max(ts+Q,Math.min(until,ts+H));
+      data={map:prices,month:start,until:until};
       save(priceKey,data);
     }
     retry=failed?now+5*60000:now+60000;
     render(now);
   }
+  function merge(map){
+    for(var key in map){
+      if(Object.prototype.hasOwnProperty.call(map,key))prices[key]=map[key];
+    }
+    complete=num(mean(prices,floor(ts,H),requiredEnd));
+  }
   function next(){
-    if(index>=urls.length){finish();return;}
-    var url=urls[index++],alt=index===urls.length;
+    var alt=index>=urls.length;
+    var url=alt?fallback+"tanaan":urls[index++];
     request(url,function(response){
-      var map=normalize(response,alt,start,end),n=0;
+      var map=normalize(response,alt,start,end);
       if(num(map[current])){
-        while(n<48&&num(map[current+n*Q]))n++;
-        if(n>bestLength){best=map;bestLength=n;shortSource=alt;}
-        // Ennen huomisen hintojen julkaisua loppupäivän täydet tiedot riittävät.
-        var midnight=new Date(ts);midnight.setHours(24,0,0,0);
-        if(n===48||(n*Q+current>=midnight.getTime()&&daily(ts)<midnight.getTime())){
-          complete=true;finish();return;
+        receivedCurrent=true;
+        shortSource=alt;
+        merge(map);
+        if(alt&&requiredEnd>midnight.getTime()&&!complete){
+          // Näytä tämän päivän hinnat heti myös silloin, kun huomisen haku viipyy.
+          data={map:prices,month:start,until:ts+Q};
+          render(Date.now());
+          request(fallback+"huomenna",function(tomorrow){
+            merge(normalize(tomorrow,true,midnight.getTime(),end));
+            finish();
+          });
+          return;
         }
       }
-      next();
+      if(alt||complete)finish();
+      else next();
     });
   }
   next();
@@ -374,7 +403,7 @@ function weatherIcon(code){
   if(code===51||code===53||code===55)return"🌦️";
   if(code===56||code===57||code===61||code===63||code===65||code===80||code===81||code===82)return"🌧️";
   if(code===66||code===67)return"🌧️❄️";
-  if(code===71||code===73||code===75||code===85||code===86)return"❄️";
+  if(code===71||code===73||code===75||code===77||code===85||code===86)return"❄️";
   if(code===95||code===96||code===99)return"⛈️";
   return"❓";
 }
@@ -384,13 +413,22 @@ function weatherTime(ts,forecast){
   var d=new Date(ts+forecast.offset*1000);
   return pad(d.getUTCHours())+":"+pad(d.getUTCMinutes());
 }
+function usableForecast(w,ts){
+  if(!w||!Array.isArray(w.time)||!w.time.length)return false;
+  var fields=["temperature_2m","precipitation","wind_speed_10m","weather_code"];
+  for(var i=0;i<fields.length;i++){
+    var values=w[fields[i]];
+    if(!Array.isArray(values)||values.length!==w.time.length)return false;
+  }
+  return w.time[w.time.length-1]*1000>=floor(ts,H);
+}
 function drawWeather(ts){
   var html="",i,n=0,w=weather&&weather.hourly,t,temp,rain,wind;
   id("place").textContent="Sää · "+place.label.split(",")[0];
   if(samePlace(weather,place)&&w){
     for(i=0;i<w.time.length&&n<hours;i++){
       t=w.time[i]*1000;
-      if(t<floor(ts,H))continue;
+      if(!num(t)||t<floor(ts,H))continue;
       temp=w.temperature_2m[i];rain=w.precipitation[i];wind=w.wind_speed_10m[i];
       html+="<tr><td>"+weatherTime(t,weather)+"</td><td>"+weatherIcon(w.weather_code[i])+"</td>"+
         '<td class="'+clsByTemp(temp)+'">'+fmt(temp,1)+'</td><td>'+fmt(rain,1)+'</td><td class="'+windClass(wind)+'">'+fmt(wind,1)+'</td></tr>';
@@ -411,7 +449,7 @@ function refreshWeather(ts){
     if(seq!==weatherSeq)return;
     weatherBusy=false;
     var w=result&&result.hourly;
-    if(w&&w.time&&w.time.length&&w.temperature_2m&&w.precipitation&&w.wind_speed_10m&&w.weather_code){
+    if(usableForecast(w,Date.now())){
       weather={updated:Date.now(),lat:place.lat,lon:place.lon,zone:result.timezone,offset:Number(result.utc_offset_seconds)||0,hourly:w};
       save("weather_v3",weather);id("err").textContent="";
     }else{
@@ -443,7 +481,9 @@ function search(submit){
   if(name===place.label){refreshWeather(Date.now());return;}
   request("https://geocoding-api.open-meteo.com/v1/search?count=5&language=fi&name="+encodeURIComponent(name),function(res){
     if(seq!==searchSeq)return;
-    var list=res&&res.results||[],i;
+    var list=res&&Array.isArray(res.results)?res.results.filter(function(item){
+      return item&&typeof item.name==="string"&&num(item.latitude)&&num(item.longitude);
+    }):[],i;
     if(!res){id("err").textContent="Paikkakuntahaku ei onnistunut.";return;}
     if(!list.length){if(submit)id("err").textContent="Paikkakuntaa ei löytynyt.";return;}
     if(submit){choose(list[0]);return;}
@@ -472,7 +512,8 @@ function start(){
   if(document.hidden)return;
   tick();timer=setInterval(tick,mode==="quarters"?1000:5000);
 }
-if(!place){
+if(weather&&(!num(weather.updated)||!usableForecast(weather.hourly,Date.now())))weather=null;
+if(!place||typeof place.label!=="string"||!num(place.lat)||!num(place.lon)){
   var previous=get("last_place_label"),lat=parseFloat(get("last_place_lat")),lon=parseFloat(get("last_place_lon"));
   place=previous&&num(lat)&&num(lon)?{label:previous,lat:lat,lon:lon}:{label:"Helsinki (FI)",lat:60.17,lon:24.94};
 }
