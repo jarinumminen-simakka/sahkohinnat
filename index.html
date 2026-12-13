@@ -171,7 +171,7 @@ select{-webkit-appearance:none;appearance:none;padding-right:24px;background:#10
  <div id="err" role="status"></div>
  <div id="weather">Haetaan säätä…</div>
 </section>
-<footer>Hinnat sisältävät ALV:n · <a href="https://sahkotin.fi/">Sähkötin</a> / <a href="https://porssisahko.net/">Pörssisähkö.net</a> · Sää <a href="https://open-meteo.com/">Open-Meteo</a></footer>
+<footer>Hinnat sisältävät ALV:n · <a href="https://sahkotin.fi/">Sähkötin</a> / <a href="https://porssisahkovahti.fi/">Pörssisähkövahti</a> · Sää <a href="https://open-meteo.com/">Open-Meteo</a></footer>
 </main>
 <script>
 /* ES5 + XMLHttpRequest, myös vanhoille Safari-versioille. */
@@ -225,12 +225,12 @@ function isoTime(v){
 }
 /* Käytä aikaleimaa avaimena. Tyhjä arvo ei ole nollahinta. */
 function normalize(payload,alternate,start,end){
-  var rows=payload&&payload.prices, map={},i,p,t,v;
+  var rows=payload&&(alternate?payload.hinnat:payload.prices), map={},i,p,t,v;
   if(!Array.isArray(rows))return map;
   for(i=0;i<rows.length;i++){
     p=rows[i];if(!p)continue;
-    t=isoTime(alternate?p.startDate:p.date);
-    v=alternate?p.price:p.value;
+    t=isoTime(alternate?p.alkaa:p.date);
+    v=alternate?p.hinta:p.value;
     if(typeof v==="string"&&v.trim())v=Number(v);
     if(!num(t)||t%Q||!num(v))continue;
     if(t>=start&&t<end)map[t]=v;
@@ -265,7 +265,11 @@ function refreshPrices(ts){
   var params="?quarter&fix&vat&start="+new Date(start).toISOString()+"&end="+new Date(end).toISOString();
   var urls=["https://sahkotin.fi/prices"+params];
   if(location.protocol!=="file:"&&!/\.github\.io$/i.test(location.hostname))urls.unshift("/api/prices"+params);
-  urls.push("https://api.porssisahko.net/v2/latest-prices.json");
+  var fallback="https://porssisahkovahti.fi/api/v1/hinnat.json?paiva=";
+  var midnight=new Date(ts);
+  midnight.setHours(24,0,0,0);
+  var requiredEnd=floor(ts,H)+12*H;
+  if(daily(ts)<midnight.getTime())requiredEnd=Math.min(requiredEnd,midnight.getTime());
   // Saman kuukauden tallennetut vartit täydentävät lyhyttä varalähdettä.
   var prices={},index=0,shortSource=false,complete=false,t;
   if(data&&data.map&&data.month===start){
@@ -281,33 +285,41 @@ function refreshPrices(ts){
     if(receivedCurrent){
       var until=daily(ts);
       if(!complete)until=Math.min(until,ts+15*60000);
-      if(shortSource)until=Math.min(until,ts+H);
+      if(shortSource)until=Math.max(ts+Q,Math.min(until,ts+H));
       data={map:prices,month:start,until:until};
       save(priceKey,data);
     }
     retry=failed?now+5*60000:now+60000;
     render(now);
   }
+  function merge(map){
+    for(var key in map){
+      if(Object.prototype.hasOwnProperty.call(map,key))prices[key]=map[key];
+    }
+    complete=num(mean(prices,floor(ts,H),requiredEnd));
+  }
   function next(){
-    if(index>=urls.length){finish();return;}
-    var url=urls[index++],alt=index===urls.length;
+    var alt=index>=urls.length;
+    var url=alt?fallback+"tanaan":urls[index++];
     request(url,function(response){
       var map=normalize(response,alt,start,end);
       if(num(map[current])){
         receivedCurrent=true;
         shortSource=alt;
-        for(var key in map){
-          if(Object.prototype.hasOwnProperty.call(map,key))prices[key]=map[key];
+        merge(map);
+        if(alt&&requiredEnd>midnight.getTime()&&!complete){
+          // Näytä tämän päivän hinnat heti myös silloin, kun huomisen haku viipyy.
+          data={map:prices,month:start,until:ts+Q};
+          render(Date.now());
+          request(fallback+"huomenna",function(tomorrow){
+            merge(normalize(tomorrow,true,midnight.getTime(),end));
+            finish();
+          });
+          return;
         }
-        // Ennen iltapäivän päivitystä huomisen hintoja ei välttämättä ole.
-        var midnight=new Date(ts);
-        midnight.setHours(24,0,0,0);
-        var requiredEnd=floor(ts,H)+12*H;
-        if(daily(ts)<midnight.getTime())requiredEnd=Math.min(requiredEnd,midnight.getTime());
-        complete=num(mean(prices,floor(ts,H),requiredEnd));
-        if(complete){finish();return;}
       }
-      next();
+      if(alt||complete)finish();
+      else next();
     });
   }
   next();
